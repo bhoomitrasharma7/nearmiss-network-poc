@@ -1,0 +1,28 @@
+{
+  "sample_rate_hz": 20,
+  "smooth_samples": 5,
+  "min_speed_mps": 4.0,
+  "hard_brake": {
+    "ax_threshold": -3.5,
+    "min_duration_s": 0.25
+  },
+  "swerve": {
+    "gz_threshold": 0.35,
+    "ay_threshold": 2.5,
+    "min_lobe_s": 0.15,
+    "max_gap_s": 1.0
+  },
+  "pothole": {
+    "az_threshold": 8.0
+  },
+  "crash": {
+    "magnitude_threshold": 30.0,
+    "post_window_s": [
+      1.5,
+      5.0
+    ],
+    "max_post_speed_mps": 1.5,
+    "max_post_mean_accel": 1.5
+  },
+  "cooldown_s": 1.5
+}

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Near-Miss Logger</title>
+<style>
+body{font:16px system-ui,sans-serif;margin:0;padding:16px;background:#F4F1EA;color:#0F1B2D}
+@media(prefers-color-scheme:dark){body{background:#0F1B2D;color:#F4F1EA}}
+button{font-size:17px;padding:12px 16px;border:0;border-radius:10px;background:#F5A623;color:#0F1B2D;font-weight:700;margin:4px 4px 4px 0}
+.warn{background:#d83b2d;color:#fff;padding:10px;border-radius:8px}pre{white-space:pre-wrap;font-size:13px}
+</style></head><body>
+<h2>Near-Miss Logger (field data collection)</h2>
+<p class="warn"><b>Safety:</b> mount the phone first and start logging while stopped. Never touch the phone while moving.
+Use only on a ride you would take anyway. Log with consent; no names or phone numbers are collected.</p>
+<p>Mount: phone portrait, screen facing the rider, <b>top edge pointing forward</b>. Records IMU at the device rate plus GPS.</p>
+<button id="start">Start</button><button id="stop" disabled>Stop</button>
+<button id="csv" disabled>Download ride CSV</button><button id="evs" disabled>Download events (JSON)</button>
+<pre id="log">Idle.</pre>
+<script>
+// Same thresholds as config/thresholds.json (live flagging only; full detection runs offline in Python).
+const BRAKE=-3.5, SWERVE_GZ=0.35, MIN_V=4.0, SMOOTH=5;
+let rows=[], queue=[], gps={lat:0,lon:0,v:0}, watch=null, t0=0, buf=[], lobes=[], lastEv=0;
+const log=m=>document.getElementById('log').textContent=m;
+try{queue=JSON.parse(localStorage.getItem('nm_queue')||'[]')}catch(e){queue=[]}   // offline queue survives reloads
+function save(){try{localStorage.setItem('nm_queue',JSON.stringify(queue))}catch(e){}}
+function flag(type,t,peak){if(t-lastEv<1.5)return;lastEv=t;
+  queue.push({type,t:+t.toFixed(2),lat:gps.lat,lon:gps.lon,peak:+peak.toFixed(2),synced:false});save()}
+function onMotion(e){
+  const a=e.acceleration,r=e.rotationRate; if(!a||a.y===null)return;
+  const t=(performance.now()-t0)/1000;
+  const ax=a.y, ay=a.x, az=a.z, gz=(r&&r.alpha!=null?r.alpha:0)*Math.PI/180;   // forward, lateral, vertical, yaw (rad/s)
+  rows.push([t.toFixed(3),gps.lat,gps.lon,gps.v.toFixed(2),ax.toFixed(3),ay.toFixed(3),az.toFixed(3),gz.toFixed(4)]);
+  buf.push({ax,ay,gz}); if(buf.length>SMOOTH)buf.shift();
+  const m=k=>buf.reduce((s,b)=>s+b[k],0)/buf.length;
+  if(gps.v>=MIN_V){
+    if(m('ax')<=BRAKE)flag('hard_brake',t,m('ax'));
+    const g=m('gz'); if(Math.abs(g)>=SWERVE_GZ&&Math.abs(m('ay'))>=2.5){
+      const s=Math.sign(g),L=lobes[lobes.length-1];
+      if(!L||L.s!==s){lobes.push({s,t});lobes=lobes.slice(-2);
+        if(lobes.length===2&&lobes[1].t-lobes[0].t<2.0)flag('swerve',lobes[0].t,Math.abs(g))}}
+  }
+  if(rows.length%50===0)log(`Recording... ${rows.length} samples, ${queue.length} events queued, speed ${gps.v.toFixed(1)} m/s`);
+}
+document.getElementById('start').onclick=async()=>{
+  try{if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){
+    if(await DeviceMotionEvent.requestPermission()!=='granted')return log('Motion permission denied.')}}catch(e){return log('Motion permission error: '+e)}
+  rows=[];buf=[];lobes=[];t0=performance.now();
+  watch=navigator.geolocation.watchPosition(p=>{gps={lat:p.coords.latitude,lon:p.coords.longitude,v:p.coords.speed||0}},
+    e=>log('GPS error: '+e.message),{enableHighAccuracy:true});
+  window.addEventListener('devicemotion',onMotion);
+  start.disabled=true;stop.disabled=false;log('Recording...');
+};
+document.getElementById('stop').onclick=()=>{
+  window.removeEventListener('devicemotion',onMotion);navigator.geolocation.clearWatch(watch);
+  start.disabled=false;stop.disabled=true;csv.disabled=evs.disabled=false;
+  log(`Stopped. ${rows.length} samples, ${queue.length} events in the offline queue.`)};
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+document.getElementById('csv').onclick=()=>dl('ride_'+Date.now()+'.csv',
+  't,lat,lon,speed_mps,ax,ay,az,gz\n'+rows.map(r=>r.join(',')).join('\n'),'text/csv');
+document.getElementById('evs').onclick=()=>{dl('events_'+Date.now()+'.json',JSON.stringify(queue,null,1),'application/json');
+  queue.forEach(e=>e.synced=true);save()};   // replace with fetch(POST) to your server when a network is available
+</script></body></html>
